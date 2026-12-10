@@ -25,7 +25,7 @@ const pdfExportSchema = z.object({
   // Deprecated: use `links` enum instead
   expandLinks: z.boolean().default(true),
   plainLinks: z.boolean().default(false),
-}).default({});
+}).prefault({});
 
 const slidesExportSchema = z.object({
   theme: z.string().default('default'),
@@ -34,12 +34,12 @@ const slidesExportSchema = z.object({
   footer: z.string().optional(),
   size: z.string().default('16:9'),
   math: z.enum(['mathjax', 'katex']).optional(),
-}).default({});
+}).prefault({});
 
 const exportSchema = z.object({
   pdf: pdfExportSchema,
   slides: slidesExportSchema,
-}).default({});
+}).prefault({});
 
 export const docFrontmatterSchema = z.object({
   // Required

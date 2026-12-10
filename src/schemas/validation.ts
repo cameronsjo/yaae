@@ -105,7 +105,7 @@ export function validateMarkdown(content: string): ValidationResult {
       schema: 'none',
       errors: new z.ZodError([
         {
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'No frontmatter found',
           path: [],
         },
