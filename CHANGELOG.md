@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/cameronsjo/yaae/compare/0.1.3...0.1.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* **schemas:** migrate to zod 4 (prefault for object defaults, string issue code) ([9f7aa15](https://github.com/cameronsjo/yaae/commit/9f7aa152f12ae793dae79733cd1708f9deddccea))
+
 ## [0.1.3](https://github.com/cameronsjo/yaae/compare/0.1.2...0.1.3) (2026-10-31)
 
 
