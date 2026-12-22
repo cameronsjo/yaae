@@ -47,45 +47,6 @@ worth knowing before editing them:
 `scripts/mutate-structural-tests.sh` deletes each pinned behavior in turn and
 fails if the suite stays green. Run it after changing one of these tests.
 
-## Project Structure
-
-```
-├── main.ts                          # Plugin entry point
-├── src/                             # Plugin source code
-│   ├── types.ts                     # Shared types and defaults
-│   ├── schemas/                     # Zod frontmatter schemas
-│   │   ├── classification.ts        # Classification taxonomy (4 levels)
-│   │   ├── watermark.ts             # Watermark levels (5 presets)
-│   │   ├── schema.ts                # Core + specialized Zod schemas
-│   │   ├── validation.ts            # validateMarkdown(), extractFrontmatter()
-│   │   ├── css-bridge.ts            # deriveCssClasses()
-│   │   └── index.ts                 # Public exports
-│   ├── document/                    # Document management integration
-│   │   ├── settings.ts              # Document settings interface
-│   │   ├── toc-generator.ts         # Table of contents generation
-│   │   ├── classification-banner.ts # Reading view classification banner
-│   │   ├── settings-tab.ts          # Document settings UI
-│   │   └── print-css/               # PDF export CSS (bundled as text, runtime-injected)
-│   ├── prose-highlight/             # iA Writer-style prose highlighting
-│   │   ├── tagger.ts                # POSTagger seam — no NLP library import
-│   │   ├── wink-tagger.ts           # The shipped tagger (lazy pipeline construction)
-│   │   └── upos-map.ts              # UPOS → POSCategory; bench re-exports it
-│   └── cm6/                         # CodeMirror 6 extensions
-├── templates/                       # Document templates
-│   ├── notes/                       # threat-model, adr, one-pager
-│   └── slides/                      # tech-talk
-├── tests/                           # Vitest tests
-├── bench/                           # POS tagger bake-off (dev only, never bundled)
-│   ├── taggers.ts                   # Candidate registry
-│   ├── tagger.bench.ts              # Throughput + viewport latency
-│   ├── accuracy.ts                  # UD-EWT precision/recall/F1 scorer
-│   └── candidates/                  # compromise and en-pos, devDependencies only
-├── styles.css                       # Plugin styles
-├── manifest.json                    # Obsidian plugin manifest
-├── esbuild.config.mjs               # Build config
-└── vitest.config.ts                 # Test config
-```
-
 ## Conventions
 
 - Strict TypeScript (`strict: true`)
