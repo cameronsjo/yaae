@@ -42,6 +42,7 @@
     "mocha": "^11.7.5",
     "obsidian": "^1.7.2",
     "typescript": "^5.7.2",
+    "vite": "^7.3.8",
     "vitest": "^5.0.3",
     "wdio-obsidian-reporter": "^2.4.0",
     "wdio-obsidian-service": "^2.4.0"
