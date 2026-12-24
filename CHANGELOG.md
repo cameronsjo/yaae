@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.5](https://github.com/cameronsjo/yaae/compare/0.1.4...0.1.5) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** pin vite to 7.3.8 or later for a critical advisory ([07d9bea](https://github.com/cameronsjo/yaae/commit/07d9bea368792c0a799a7bedbd244ad5c0665427))
+* **deps:** refresh the pnpm lockfile within existing ranges ([ead1ff8](https://github.com/cameronsjo/yaae/commit/ead1ff8a262417903def83008d3dfa6e340fdb88))
+* **deps:** refresh the pnpm lockfile within existing ranges ([021d943](https://github.com/cameronsjo/yaae/commit/021d9435417ad0b298bb1d18253e1bc77fec0a01))
+* **deps:** update vite to clear its critical advisory ([9f29ea3](https://github.com/cameronsjo/yaae/commit/9f29ea361b5b155248ffd46083d665a983a7e21e))
+
 ## [0.1.4](https://github.com/cameronsjo/yaae/compare/0.1.3...0.1.4) (2026-12-10)
 
 
