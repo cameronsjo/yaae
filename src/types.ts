@@ -48,6 +48,17 @@ export interface ProseHighlightSettings {
   */
  highlightInsideHeadings?: boolean;
  /**
+  * When true, pronoun contractions like `I'm`, `it's`, and `they're` highlight
+  * whole as verbs (Mode B). Default (false) leaves them plain while negative
+  * contractions (`don't`, `can't`, `ain't`) and `let's` always highlight.
+  */
+ highlightContractions?: boolean;
+ /**
+  * When true, weak `be` verbs (`am`, `is`, `are`, `was`, `were`, `be`,
+  * `been`, `being`, `ain't`) get a softer dotted-underline spotlight style.
+  */
+ spotlightWeakVerbs?: boolean;
+ /**
   * @deprecated No longer read. Was a one-shot latch for the legacy
   * inline-style POS color migration, which wrote a volatile `body.style`
   * property that evaporated on restart while persisting this flag — so the
@@ -88,6 +99,8 @@ export const DEFAULT_PROSE_HIGHLIGHT_SETTINGS: ProseHighlightSettings = {
  readingViewEnabled: false,
  customWordLists: [],
  highlightInsideHeadings: false,
+ highlightContractions: false,
+ spotlightWeakVerbs: false,
 };
 
 export type FocusMode = "off" | "sentence" | "paragraph";

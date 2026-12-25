@@ -1,0 +1,245 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { proseSampleLines, expectTagContract } from "./fixtures/prose-sample";
+import {
+  ProseTagger,
+  TAG_VERB_BE,
+  TAG_VERB_CONTRACTED,
+  isWasmSimdActive,
+} from "../src/prose-highlight/prose-tagger";
+import { STOCK_PHRASES_LIST } from "../src/prose-highlight/stock-phrases";
+import {
+  buildSpans,
+  createReadingViewPostProcessor,
+} from "../src/prose-highlight/reading-view";
+import {
+  DEFAULT_PROSE_HIGHLIGHT_SETTINGS,
+  type ProseHighlightSettings,
+} from "../src/types";
+
+const fixtureLines = proseSampleLines();
+
+afterEach(() => {
+  delete (globalThis as Record<string, unknown>).document;
+  delete (globalThis as Record<string, unknown>).NodeFilter;
+});
+
+describe("ProseTagger", () => {
+  const tagger = new ProseTagger();
+
+  it("activates the synchronous WASM simd128 kernel", () => {
+    expect(isWasmSimdActive()).toBe(true);
+  });
+
+  it("returns empty array for empty or whitespace input", () => {
+    expect(tagger.tag("")).toEqual([]);
+    expect(tagger.tag("   \t\n  ")).toEqual([]);
+    expect(tagger.tagDetailed("")).toEqual([]);
+  });
+
+  it.each(fixtureLines.map((line, i) => [i, line] as const))(
+    "line %i: tags are lossless, sorted, and non-overlapping",
+    (_i, line) => {
+      expectTagContract(line, tagger.tag(line));
+    },
+  );
+
+  it("tags a substantial share of the fixture corpus", () => {
+    const total = fixtureLines.reduce((n, line) => n + tagger.tag(line).length, 0);
+    expect(total).toBeGreaterThan(fixtureLines.length);
+  });
+
+  it("keeps contractions, possessives, colloquial -in', and Title Case whole", () => {
+    const bel = tagger.tagDetailed("Don't Stop Believin'");
+    expect(bel.map((t) => [t.text, t.pos])).toEqual([
+      ["Don't", "verb"],
+      ["Stop", "verb"],
+      ["Believin'", "verb"],
+    ]);
+
+    const ain = tagger.tagDetailed("You Ain't Got Nuthin");
+    expect(ain.find((t) => t.text === "Ain't")?.isWeakVerb).toBe(true);
+    expect(ain.find((t) => t.text === "Got")?.pos).toBe("verb");
+
+    const title = tagger.tagDetailed("Beautiful Disaster");
+    expect(title.map((t) => [t.text, t.pos])).toEqual([
+      ["Beautiful", "adjective"],
+      ["Disaster", "noun"],
+    ]);
+
+    const its = tagger.tagDetailed("The tree lost its leaves.");
+    expect(its.some((t) => t.text === "its")).toBe(false);
+
+    const mix = tagger.tagDetailed("I'm sure she's ready and let's visit the dog's house.");
+    expect(mix.find((t) => t.text === "I'm")?.tag10).toBe(TAG_VERB_CONTRACTED);
+    expect(mix.find((t) => t.text === "she's")?.tag10).toBe(TAG_VERB_CONTRACTED);
+    expect(mix.find((t) => t.text === "let's")?.pos).toBe("verb");
+    expect(mix.find((t) => t.text === "let's")?.isContractedVerb).toBe(false);
+    expect(mix.find((t) => t.text === "dog's")?.pos).toBe("noun");
+  });
+
+  it("hides pronoun contractions in Mode A and exposes them in Mode B", () => {
+    const line = "I'm sure it's working and they're running, so don't stop.";
+    const modeA = tagger.tag(line);
+    expect(modeA.some((t) => t.text === "I'm")).toBe(false);
+    expect(modeA.some((t) => t.text === "it's")).toBe(false);
+    expect(modeA.some((t) => t.text === "they're")).toBe(false);
+    expect(modeA.some((t) => t.text === "don't" && t.pos === "verb")).toBe(true);
+
+    const detailed = tagger.tagDetailed(line);
+    const baseSettings = { categories: DEFAULT_PROSE_HIGHLIGHT_SETTINGS.categories };
+    const spansA = buildSpans(detailed, [], { ...baseSettings, highlightContractions: false });
+    const spansB = buildSpans(detailed, [], { ...baseSettings, highlightContractions: true });
+    expect(spansA.some((s) => line.slice(s.start, s.end) === "I'm")).toBe(false);
+    expect(spansB.some((s) => line.slice(s.start, s.end) === "I'm" && s.cssClass === "yaae-pos-verb")).toBe(true);
+  });
+
+  it("marks weak 'be' verbs and spotlights them only when enabled", () => {
+    const line = "The plan is ready and the team ships fast.";
+    const detailed = tagger.tagDetailed(line);
+    const isTag = detailed.find((t) => t.text === "is");
+    expect(isTag?.tag10).toBe(TAG_VERB_BE);
+    expect(isTag?.isWeakVerb).toBe(true);
+
+    const baseSettings = { categories: DEFAULT_PROSE_HIGHLIGHT_SETTINGS.categories };
+    const plain = buildSpans(detailed, [], { ...baseSettings, spotlightWeakVerbs: false });
+    const spotlight = buildSpans(detailed, [], { ...baseSettings, spotlightWeakVerbs: true });
+    expect(plain.find((s) => line.slice(s.start, s.end) === "is")?.cssClass).toBe("yaae-pos-verb");
+    expect(spotlight.find((s) => line.slice(s.start, s.end) === "is")?.cssClass).toBe(
+      "yaae-pos-verb yaae-pos-weak-verb",
+    );
+  });
+
+  it("preserves full-word spans across ligatures, soft hyphens, and emoji", () => {
+    const lig = "The ﬁne ﬂowers care\u00ADfully bloom.";
+    const tags = tagger.tag(lig);
+    expectTagContract(lig, tags);
+    expect(tags.map((t) => t.text)).toContain("ﬁne");
+    expect(tags.map((t) => t.text)).toContain("ﬂowers");
+    expect(tags.map((t) => t.text)).toContain("care\u00ADfully");
+
+    const emo = "😀 café owners write the final plan.";
+    const emoTags = tagger.tag(emo);
+    expectTagContract(emo, emoTags);
+    expect(emoTags.map((t) => t.text)).toContain("owners");
+    expect(emoTags.map((t) => t.text)).toContain("write");
+  });
+
+  it("masks inline Markdown links, wikilinks, code, and URLs in Live Preview", () => {
+    const line = "Click to [open](https://example.com) the [[Vault Page|wooden door]] using `cfg_key`.";
+    const tags = tagger.tagDetailed(line, { maskMarkdown: true });
+    expect(tags.find((t) => t.text === "open")?.pos).toBe("verb");
+    expect(tags.some((t) => t.text === "Vault")).toBe(false);
+    expect(tags.some((t) => t.text === "Page")).toBe(false);
+    expect(tags.some((t) => t.text === "cfg_key")).toBe(false);
+    expect(tags.some((t) => t.text.includes("example"))).toBe(false);
+    expect(tags.find((t) => t.text === "wooden")).toBeDefined();
+    expect(tags.find((t) => t.text === "door")?.pos).toBe("noun");
+    expect(tagger.tagDetailed("Click to [open](https://example.com) the [[Main Page|running fast]].", { maskMarkdown: true }).find((t) => t.text === "running")?.pos).toBe("verb");
+  });
+
+  it("matches WASM simd128 and pure-JS fallback output bit-for-bit", () => {
+    const samples = [
+      "The quick brown fox quietly jumps, and it is happy.",
+      "Don't Stop Believin' — You Ain't Got Nuthin!",
+      "I'm sure she's ready and let's visit the dog's house.",
+      "Click to [open](https://example.com) the [[Main Page|running fast]].",
+      "The ﬁne ﬂowers care\u00ADfully bloom near 😀 café owners.",
+    ];
+    for (const s of samples) {
+      const simd = tagger.tagDetailed(s, { maskMarkdown: true, forceJsFallback: false });
+      const js = tagger.tagDetailed(s, { maskMarkdown: true, forceJsFallback: true });
+      expect(js).toEqual(simd);
+    }
+  });
+
+  it("warms once and tags subsequent lines quickly", () => {
+    new ProseTagger().tag("warmup");
+    const start = performance.now();
+    for (let i = 0; i < 20; i++) {
+      new ProseTagger().tag("The quick fox jumps");
+    }
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+});
+
+describe("Reading View block-level context", () => {
+  it("keeps POS context across inline link text nodes in the same paragraph", () => {
+    const pEl = {} as HTMLElement;
+    const makeNode = (text: string) => {
+      const replaced: Array<{ children: Array<{ className?: string; textContent: string }> }> = [];
+      const parent = {
+        closest: (sel: string) => (sel.includes("p,") ? pEl : null),
+      };
+      return {
+        node: {
+          textContent: text,
+          parentElement: parent,
+          parentNode: {
+            replaceChild: vi.fn((frag: { children: Array<{ className?: string; textContent: string }> }) => {
+              replaced.push(frag);
+            }),
+          },
+          nextSibling: null,
+        },
+        replaced,
+      };
+    };
+
+    const n1 = makeNode("Click to ");
+    const n2 = makeNode("open");
+    const n3 = makeNode(" the document.");
+    // Simulate sibling link wrapper for `n2` (same block ancestor, distinct parentNode)
+    const nodes = [n1.node, n2.node, n3.node];
+    let idx = -1;
+    const walker = {
+      currentNode: null as unknown,
+      nextNode() {
+        idx++;
+        if (idx >= nodes.length) return null;
+        this.currentNode = nodes[idx];
+        return this.currentNode;
+      },
+    };
+    (globalThis as Record<string, unknown>).document = {
+      createTreeWalker: () => walker,
+      createDocumentFragment: () => {
+        const children: Array<{ className?: string; textContent: string }> = [];
+        return { children, appendChild: (c: { className?: string; textContent: string }) => children.push(c) };
+      },
+      createElement: () => ({ className: "", textContent: "" }),
+      createTextNode: (t: string) => ({ textContent: t }),
+    };
+    (globalThis as Record<string, unknown>).NodeFilter = {
+      SHOW_TEXT: 4,
+      FILTER_ACCEPT: 1,
+      FILTER_REJECT: 2,
+      FILTER_SKIP: 3,
+    };
+
+    const settings: ProseHighlightSettings = {
+      ...DEFAULT_PROSE_HIGHLIGHT_SETTINGS,
+      enabled: true,
+      readingViewEnabled: true,
+    };
+    const proc = createReadingViewPostProcessor({
+      settings: { proseHighlight: settings },
+    } as Parameters<typeof createReadingViewPostProcessor>[0]);
+    proc(pEl, {} as Parameters<typeof proc>[1]);
+
+    // Because n1/n2/n3 were concatenated as "Click to open the document.", "open" is a verb.
+    expect(n2.replaced).toHaveLength(1);
+    expect(n2.replaced[0].children).toContainEqual({
+      className: "yaae-pos-verb",
+      textContent: "open",
+    });
+  });
+});
+
+describe("Stock Phrases Preset", () => {
+  it("contains all 80 phrases mirrored from Astrolabe", () => {
+    expect(STOCK_PHRASES_LIST.length).toBe(80);
+    expect(STOCK_PHRASES_LIST).toContain("delve into");
+    expect(STOCK_PHRASES_LIST).toContain("at the end of the day");
+    expect(new Set(STOCK_PHRASES_LIST).size).toBe(STOCK_PHRASES_LIST.length);
+  });
+});

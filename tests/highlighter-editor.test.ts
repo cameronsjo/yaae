@@ -12,9 +12,9 @@ import type YaaePlugin from "../main";
 import {
   createHighlighterExtension,
 } from "../src/prose-highlight/highlighter-plugin";
-import type { POSTag } from "../src/prose-highlight/tagger";
+import type { DetailedPOSTag } from "../src/prose-highlight/prose-tagger";
 import type { ProseHighlightSettings, POSCategory } from "../src/types";
-import { WinkTagger } from "../src/prose-highlight/wink-tagger";
+import { ProseTagger } from "../src/prose-highlight/prose-tagger";
 
 const POS_BY_WORD: Record<string, POSCategory> = {
   brilliant: "adjective",
@@ -22,14 +22,17 @@ const POS_BY_WORD: Record<string, POSCategory> = {
   same: "noun",
 };
 
-function deterministicTags(text: string): POSTag[] {
-  const tags: POSTag[] = [];
+function deterministicTags(text: string): DetailedPOSTag[] {
+  const tags: DetailedPOSTag[] = [];
   const words = /\b(brilliant|quickly|same)\b/g;
   let match: RegExpExecArray | null;
   while ((match = words.exec(text)) !== null) {
     tags.push({
       text: match[0],
       pos: POS_BY_WORD[match[0]],
+      tag10: 1,
+      isWeakVerb: false,
+      isContractedVerb: false,
       start: match.index,
       end: match.index + match[0].length,
     });
@@ -137,7 +140,7 @@ function updateWithChange(
 describe("production highlighter editor updates", () => {
   beforeEach(() => {
     vi.spyOn(console, "debug").mockImplementation(() => {});
-    vi.spyOn(WinkTagger.prototype, "tag").mockImplementation(deterministicTags);
+    vi.spyOn(ProseTagger.prototype, "tagDetailed").mockImplementation(deterministicTags);
   });
 
   afterEach(() => {
@@ -262,7 +265,7 @@ describe("production highlighter editor updates", () => {
       { from: doc.length - 4, to: doc.length, className: "yaae-pos-noun" },
     ]);
     expect(
-      vi.mocked(WinkTagger.prototype.tag).mock.calls.filter(
+      vi.mocked(ProseTagger.prototype.tagDetailed).mock.calls.filter(
         ([text]) => text === "same",
       ),
     ).toHaveLength(1);

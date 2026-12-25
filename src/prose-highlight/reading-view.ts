@@ -1,6 +1,7 @@
 import type { MarkdownPostProcessorContext } from "obsidian";
 import type YaaePlugin from "../../main";
-import { WinkTagger } from "./wink-tagger";
+import { ProseTagger, type DetailedPOSTag } from "./prose-tagger";
+import { LineTagCache } from "./highlighter-plugin";
 import { WordListMatcher } from "./word-lists";
 import type { POSTag } from "./tagger";
 import type { WordListMatch } from "./word-lists";
@@ -12,6 +13,9 @@ const SKIP_SELECTORS =
 
 /** Heading elements — skipped unless "highlight inside headings" is on (#40). */
 const HEADING_SELECTORS = "h1, h2, h3, h4, h5, h6";
+
+/** Nearest block containers for concatenating inline text nodes with context. */
+const BLOCK_SELECTORS = "p, li, blockquote, td, dd, figcaption, .callout-content";
 
 /**
  * The `closest()` selector for elements whose text is left unhighlighted.
@@ -33,50 +37,61 @@ const POS_CLASS: Record<POSCategory, string> = {
   conjunction: "yaae-pos-conjunction",
 };
 
+const WEAK_VERB_CLASS = "yaae-pos-verb yaae-pos-weak-verb";
+
+interface BlockNodeSlice {
+  node: Text;
+  text: string;
+  start: number;
+  end: number;
+}
+
 /**
  * Creates a MarkdownPostProcessor that highlights prose in Reading View.
- * Uses TreeWalker to find text nodes, runs POS tagger + word list matcher,
- * then wraps matched words in <span> elements with CSS classes.
- *
- * The tagger and matcher are constructed once and reused across blocks.
- * Word-list regexes are only recompiled when the underlying settings array
- * reference changes — a 40-block document with 5 lists × 50 words used to
- * trigger 200 regex compiles per render; now it triggers one (or zero on a
- * settings-stable run).
+ * Groups accepted Text nodes by their nearest block ancestor so inline
+ * `<a>`/`<em>`/`<strong>` markup does not fragment POS sentence context,
+ * caches tags by block text, and wraps matched words in <span> elements.
  */
 export function createReadingViewPostProcessor(plugin: YaaePlugin) {
-  const tagger = new WinkTagger();
+  const tagger = new ProseTagger();
   const listMatcher = new WordListMatcher();
+  const blockCache = new LineTagCache(1024);
   let compiledFor: CustomWordList[] | null = null;
 
   function ensureCompiled(lists: CustomWordList[]): void {
     if (compiledFor === lists) return;
     listMatcher.compile(lists);
+    blockCache.clear();
     compiledFor = lists;
+  }
+
+  function tagsForBlock(blockText: string) {
+    const cached = blockCache.get(blockText);
+    if (cached) return cached;
+    const tags = {
+      posTags: tagger.tagDetailed(blockText),
+      listMatches: listMatcher.match(blockText),
+    };
+    blockCache.set(blockText, tags);
+    return tags;
   }
 
   return (el: HTMLElement, _ctx: MarkdownPostProcessorContext) => {
     const settings = plugin.settings.proseHighlight;
     if (!settings.enabled || !settings.readingViewEnabled) return;
 
-    // Recompile only when the settings array reference changes. Tests and
-    // production both rely on Obsidian replacing the array on save.
     ensureCompiled(settings.customWordLists);
 
-    // Skip headings by default — heading text is chrome, not prose (#40).
     const skipSelectors = buildSkipSelectors(
       settings.highlightInsideHeadings ?? false,
     );
 
-    // Collect text nodes, skipping code/pre/frontmatter (and headings)
     const textNodes: Text[] = [];
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
       acceptNode(node: Text): number {
-        // Skip if inside an excluded element
         if (node.parentElement?.closest(skipSelectors)) {
           return NodeFilter.FILTER_REJECT;
         }
-        // Skip whitespace-only nodes
         if (!node.textContent?.trim()) {
           return NodeFilter.FILTER_SKIP;
         }
@@ -88,46 +103,82 @@ export function createReadingViewPostProcessor(plugin: YaaePlugin) {
       textNodes.push(walker.currentNode as Text);
     }
 
-    // Process each text node
-    for (const textNode of textNodes) {
-      const text = textNode.textContent || "";
-      if (!text.trim()) continue;
+    // Group text nodes by nearest block container so inline formatting keeps full context.
+    const groups = new Map<object, Text[]>();
+    for (const node of textNodes) {
+      const block =
+        (node.parentElement?.closest(BLOCK_SELECTORS) as HTMLElement | null) ?? el;
+      let group = groups.get(block);
+      if (!group) {
+        group = [];
+        groups.set(block, group);
+      }
+      group.push(node);
+    }
 
-      // Get POS tags and word list matches
-      const posTags = tagger.tag(text);
-      const listMatches = listMatcher.match(text);
+    for (const nodes of groups.values()) {
+      let blockText = "";
+      const slices: BlockNodeSlice[] = [];
+      for (const node of nodes) {
+        const text = node.textContent || "";
+        if (
+          blockText.length > 0 &&
+          text.length > 0 &&
+          !/\s$/.test(blockText) &&
+          !/^\s/.test(text) &&
+          slices.length > 0
+        ) {
+          // Insert a single space when adjacent accepted text nodes were separated
+          // by a skipped element (such as <code>) so neighboring words don't fuse.
+          const prev = slices[slices.length - 1].node;
+          if (prev.nextSibling !== node && prev.parentNode !== node.parentNode) {
+            blockText += " ";
+          }
+        }
+        const start = blockText.length;
+        blockText += text;
+        slices.push({ node, text, start, end: blockText.length });
+      }
+      if (!blockText.trim()) continue;
 
-      // Merge into a single sorted list of spans to wrap
-      const spans = buildSpans(posTags, listMatches, settings);
-      if (spans.length === 0) continue;
+      const { posTags, listMatches } = tagsForBlock(blockText);
+      const allSpans = buildSpans(posTags, listMatches, settings);
+      if (allSpans.length === 0) continue;
 
-      // Build a DocumentFragment replacing this text node
-      const fragment = document.createDocumentFragment();
-      let lastEnd = 0;
+      for (const slice of slices) {
+        const nodeSpans: HighlightSpan[] = [];
+        for (const span of allSpans) {
+          if (span.start >= slice.start && span.end <= slice.end) {
+            nodeSpans.push({
+              start: span.start - slice.start,
+              end: span.end - slice.start,
+              cssClass: span.cssClass,
+            });
+          }
+        }
+        if (nodeSpans.length === 0) continue;
 
-      for (const span of spans) {
-        // Text before this span
-        if (span.start > lastEnd) {
+        const fragment = document.createDocumentFragment();
+        let lastEnd = 0;
+        for (const span of nodeSpans) {
+          if (span.start > lastEnd) {
+            fragment.appendChild(
+              document.createTextNode(slice.text.slice(lastEnd, span.start)),
+            );
+          }
+          const spanEl = document.createElement("span");
+          spanEl.className = span.cssClass;
+          spanEl.textContent = slice.text.slice(span.start, span.end);
+          fragment.appendChild(spanEl);
+          lastEnd = span.end;
+        }
+        if (lastEnd < slice.text.length) {
           fragment.appendChild(
-            document.createTextNode(text.slice(lastEnd, span.start)),
+            document.createTextNode(slice.text.slice(lastEnd)),
           );
         }
-
-        // The highlighted span
-        const spanEl = document.createElement("span");
-        spanEl.className = span.cssClass;
-        spanEl.textContent = text.slice(span.start, span.end);
-        fragment.appendChild(spanEl);
-
-        lastEnd = span.end;
+        slice.node.parentNode?.replaceChild(fragment, slice.node);
       }
-
-      // Remaining text after last span
-      if (lastEnd < text.length) {
-        fragment.appendChild(document.createTextNode(text.slice(lastEnd)));
-      }
-
-      textNode.parentNode?.replaceChild(fragment, textNode);
     }
   };
 }
@@ -138,32 +189,38 @@ export interface HighlightSpan {
   cssClass: string;
 }
 
+type SpanTag = POSTag | DetailedPOSTag;
+
+function isDetailedTag(tag: SpanTag): tag is DetailedPOSTag {
+  return "tag10" in tag;
+}
+
 /**
  * Merge POS tags and word list matches into non-overlapping spans.
  * Word list matches take precedence over POS tags.
- *
- * Overlap is checked per-character, not just at the tag's start. A list
- * match like "oo" inside the POS tag "good" must suppress the tag even
- * though the tag's start position is outside the list match — otherwise
- * both spans get emitted and the resulting DOM fragment is corrupt.
  */
 export function buildSpans(
-  posTags: POSTag[],
+  posTags: SpanTag[],
   listMatches: WordListMatch[],
-  settings: { categories: Record<POSCategory, { enabled: boolean }> },
+  settings: {
+    categories: Record<POSCategory, { enabled: boolean }>;
+    highlightContractions?: boolean;
+    spotlightWeakVerbs?: boolean;
+  },
 ): HighlightSpan[] {
   const spans: HighlightSpan[] = [];
 
-  // Add word list matches first (they win on overlap)
   const covered = new Set<number>();
   for (const m of listMatches) {
     spans.push({ start: m.start, end: m.end, cssClass: m.cssClass });
     for (let i = m.start; i < m.end; i++) covered.add(i);
   }
 
-  // Add POS tags that don't overlap with list matches.
   for (const tag of posTags) {
-    if (!settings.categories[tag.pos]?.enabled) continue;
+    if (isDetailedTag(tag) && tag.isContractedVerb && !settings.highlightContractions) {
+      continue;
+    }
+    if (!tag.pos || !settings.categories[tag.pos]?.enabled) continue;
 
     let overlaps = false;
     for (let p = tag.start; p < tag.end; p++) {
@@ -174,10 +231,14 @@ export function buildSpans(
     }
     if (overlaps) continue;
 
+    const cssClass =
+      isDetailedTag(tag) && tag.isWeakVerb && settings.spotlightWeakVerbs
+        ? WEAK_VERB_CLASS
+        : POS_CLASS[tag.pos];
     spans.push({
       start: tag.start,
       end: tag.end,
-      cssClass: POS_CLASS[tag.pos],
+      cssClass,
     });
   }
 

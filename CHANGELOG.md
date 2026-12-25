@@ -38,6 +38,11 @@
 
 ## [Unreleased]
 
+### Added
+
+* **prose-highlight:** add opt-in toggles to color pronoun contractions (`I'm`, `it's`, `they're`) whole as verbs and spotlight weak `be` verbs with dotted underlines and adjustable opacity, both off by default
+* **prose-highlight:** add a one-click **+ Stock Phrases Preset** button under Custom Word Lists with the 80 worn and AI-favored phrases shared with Astrolabe
+
 ### Fixed
 
 * **guttered-headings:** hide the heading gutter on phones (`Platform.isPhone`) so it no longer eats the left margin; heading `#` markers stay inline as when the setting is off. Tablets and desktop keep the gutter
@@ -46,7 +51,7 @@
 
 ### Changed
 
-* **prose-highlight:** use wink-nlp in editor and reading view for more accurate part-of-speech colors; construct its pipeline on first use
+* **prose-highlight:** replace wink-nlp in editor and reading view with a compact 10-tag orthographic Tok2Vec W8A8 tagger (`ProseTagger`, 502 KB weights plus a 523-byte WASM simd128 kernel with pure-JS fallback) that keeps contractions and colloquial `-in'` words whole, masks inline Markdown in Live Preview, and concatenates Reading View block text nodes so inline formatting preserves context
 * **prose-highlight:** cache tags by line content so Enter, paste and undo preserve unchanged lines, applying code/heading exclusions when decorations are emitted
 * **build:** minify the production plugin bundle and verify benchmark-only dependencies stay out of it
 
