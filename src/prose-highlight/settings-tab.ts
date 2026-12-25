@@ -3,6 +3,7 @@ import type YaaePlugin from "../../main";
 import { POS_CATEGORIES } from "../types";
 import type { POSCategory, CustomWordList } from "../types";
 import { createCollapsibleSection } from "../settings/collapsible-section";
+import { STOCK_PHRASES_LIST } from "./stock-phrases";
 
 /** Human-readable labels for POS categories */
 const POS_LABELS: Record<POSCategory, string> = {
@@ -82,6 +83,40 @@ export function renderProseHighlightSettings(
         }),
     );
 
+  // Pronoun contraction mode toggle (default off — Mode A)
+  new Setting(proseContent)
+    .setName("Color pronoun contractions")
+    .setDesc(
+      "Color contractions like I'm, it's, and they're whole as verbs. Off by " +
+        "default; negative contractions (don't, can't, ain't) and let's always color.",
+    )
+    .addToggle((toggle) =>
+      toggle
+        .setValue(settings.highlightContractions ?? false)
+        .onChange(async (value) => {
+          settings.highlightContractions = value;
+          await plugin.saveSettings();
+          plugin.refreshHighlighting();
+        }),
+    );
+
+  // Weak-verb spotlight toggle (default off)
+  new Setting(proseContent)
+    .setName("Spotlight weak 'be' verbs")
+    .setDesc(
+      "Dim and lightly underline forms of 'be' (am, is, are, was, were, be, " +
+        "been, being, ain't) so stronger action verbs stand out.",
+    )
+    .addToggle((toggle) =>
+      toggle
+        .setValue(settings.spotlightWeakVerbs ?? false)
+        .onChange(async (value) => {
+          settings.spotlightWeakVerbs = value;
+          await plugin.saveSettings();
+          plugin.refreshHighlighting();
+        }),
+    );
+
   // --- Parts of Speech section ---
   const posContent = createCollapsibleSection(
     containerEl,
@@ -144,25 +179,49 @@ function renderCustomWordLists(
       renderWordListEntry(listContainer, plugin, list, i, redraw);
     }
 
-    // Add list button
-    new Setting(listContainer).setName("Add word list").addButton((btn) =>
-      btn
-        .setButtonText("+ New List")
-        .setCta()
-        .onClick(async () => {
-          settings.customWordLists.push({
-            name: `List ${settings.customWordLists.length + 1}`,
-            words: [],
-            color: "#666666",
-            enabled: true,
-            caseSensitive: false,
-          });
+    // Add list and preset buttons
+    new Setting(listContainer)
+      .setName("Add word list")
+      .addButton((btn) =>
+        btn.setButtonText("+ Stock Phrases Preset").onClick(async () => {
+          settings.customWordLists = [
+            ...settings.customWordLists,
+            {
+              name: "Stock phrases",
+              words: [...STOCK_PHRASES_LIST],
+              color: "#d97706",
+              enabled: true,
+              caseSensitive: false,
+            },
+          ];
           await plugin.saveSettings();
           plugin.refreshStyles();
           plugin.recompileWordLists();
+          plugin.refreshHighlighting();
           redraw();
         }),
-    );
+      )
+      .addButton((btn) =>
+        btn
+          .setButtonText("+ New List")
+          .setCta()
+          .onClick(async () => {
+            settings.customWordLists = [
+              ...settings.customWordLists,
+              {
+                name: `List ${settings.customWordLists.length + 1}`,
+                words: [],
+                color: "#666666",
+                enabled: true,
+                caseSensitive: false,
+              },
+            ];
+            await plugin.saveSettings();
+            plugin.refreshStyles();
+            plugin.recompileWordLists();
+            redraw();
+          }),
+      );
   }
 
   redraw();

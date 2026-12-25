@@ -92,9 +92,9 @@ describe('both view paths construct the same tagger', () => {
     'src/prose-highlight/reading-view.ts',
   ];
 
-  it.each(sources)('%s constructs WinkTagger and not CompromiseTagger', (rel) => {
+  it.each(sources)('%s constructs ProseTagger and not CompromiseTagger or WinkTagger', (rel) => {
     const source = readFileSync(join(__dirname, '..', rel), 'utf-8');
-    expect(source).toMatch(/new WinkTagger\(\)/);
-    expect(source).not.toMatch(/CompromiseTagger/);
+    expect(source).toMatch(/new ProseTagger\(\)/);
+    expect(source).not.toMatch(/CompromiseTagger|WinkTagger/);
   });
 });

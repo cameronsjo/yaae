@@ -8,8 +8,8 @@ import {
 import { RangeSetBuilder } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import type YaaePlugin from "../../main";
-import type { POSTag } from "./tagger";
-import { WinkTagger } from "./wink-tagger";
+import type { DetailedPOSTag } from "./prose-tagger";
+import { ProseTagger } from "./prose-tagger";
 import { WordListMatcher } from "./word-lists";
 import type { WordListMatch } from "./word-lists";
 import type { POSCategory } from "../types";
@@ -97,7 +97,7 @@ export function isExcludedNodeType(name: string): boolean {
 }
 
 interface LineTags {
-  posTags: POSTag[];
+  posTags: DetailedPOSTag[];
   listMatches: WordListMatch[];
 }
 
@@ -228,13 +228,16 @@ const POS_MARKS: Record<POSCategory, Decoration> = {
   verb: Decoration.mark({ class: POS_CLASS.verb }),
   conjunction: Decoration.mark({ class: POS_CLASS.conjunction }),
 };
+const WEAK_VERB_MARK = Decoration.mark({
+  class: "yaae-pos-verb yaae-pos-weak-verb",
+});
 
 /**
  * Factory function that creates the CM6 ViewPlugin extension.
  * Closes over the Obsidian plugin instance for settings access.
  */
 export function createHighlighterExtension(plugin: YaaePlugin) {
-  const tagger = new WinkTagger();
+  const tagger = new ProseTagger();
   const listMatcher = new WordListMatcher();
 
   // Compile initial word lists
@@ -316,7 +319,7 @@ export function createHighlighterExtension(plugin: YaaePlugin) {
       if (cached) return cached;
 
       const tags: LineTags = {
-        posTags: tagger.tag(text),
+        posTags: tagger.tagDetailed(text, { maskMarkdown: true }),
         listMatches: listMatcher.match(text),
       };
       this.cache.set(text, tags);
@@ -391,11 +394,19 @@ export function createHighlighterExtension(plugin: YaaePlugin) {
             }
           }
 
-          // POS tags — skip if category disabled, position covered by list,
-          // or the tag falls in an excluded range.
+          // POS tags — skip if category disabled, contraction mode off,
+          // position covered by list, or the tag falls in an excluded range.
           for (const tag of cached.posTags) {
-            if (!settings.categories[tag.pos]?.enabled) continue;
-            if (listCovered.has(tag.start)) continue;
+            if (tag.isContractedVerb && !settings.highlightContractions) continue;
+            if (!tag.pos || !settings.categories[tag.pos]?.enabled) continue;
+            let overlapsList = false;
+            for (let p = tag.start; p < tag.end; p++) {
+              if (listCovered.has(p)) {
+                overlapsList = true;
+                break;
+              }
+            }
+            if (overlapsList) continue;
             if (
               isExcluded(line.from + tag.start, excluded) ||
               isExcluded(line.from + tag.end - 1, excluded)
@@ -406,10 +417,14 @@ export function createHighlighterExtension(plugin: YaaePlugin) {
             const absFrom = line.from + tag.start;
             const absTo = line.from + tag.end;
             if (absFrom >= from && absTo <= to) {
+              const deco =
+                tag.isWeakVerb && settings.spotlightWeakVerbs
+                  ? WEAK_VERB_MARK
+                  : POS_MARKS[tag.pos];
               ranges.push({
                 from: absFrom,
                 to: absTo,
-                deco: POS_MARKS[tag.pos],
+                deco,
               });
             }
           }
