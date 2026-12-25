@@ -92,18 +92,25 @@ export function createReadingViewPostProcessor(plugin: YaaePlugin) {
       settings.highlightInsideHeadings ?? false,
     );
 
-    const groups = new Map<object, BlockGroupState>();
+    const runs: BlockGroupState[] = [];
+    let activeBlock: object | null = null;
+    let activeGroup: BlockGroupState | null = null;
     const groupFor = (node: Node): BlockGroupState => {
       const owner =
         node.nodeType === 1 ? (node as Element) : node.parentElement;
       const block =
         (owner?.closest(BLOCK_SELECTORS) as HTMLElement | null) ?? el;
-      let group = groups.get(block);
-      if (!group) {
-        group = { blockText: "", slices: [], pendingSpace: false };
-        groups.set(block, group);
+      if (block !== activeBlock || !activeGroup) {
+        const group: BlockGroupState = {
+          blockText: "",
+          slices: [],
+          pendingSpace: false,
+        };
+        runs.push(group);
+        activeBlock = block;
+        activeGroup = group;
       }
-      return group;
+      return activeGroup;
     };
 
     const walker = document.createTreeWalker(
@@ -119,6 +126,12 @@ export function createReadingViewPostProcessor(plugin: YaaePlugin) {
                 group.pendingSpace = true;
               }
               return NodeFilter.FILTER_REJECT;
+            }
+            if (elem.matches(BLOCK_SELECTORS)) {
+              // Start a fresh contiguous run on any nested block boundary so
+              // outer text before and after it is never joined across it.
+              activeBlock = elem;
+              activeGroup = null;
             }
             return NodeFilter.FILTER_SKIP;
           }
@@ -158,7 +171,7 @@ export function createReadingViewPostProcessor(plugin: YaaePlugin) {
       }
     }
 
-    for (const { blockText, slices } of groups.values()) {
+    for (const { blockText, slices } of runs) {
       if (!blockText.trim()) continue;
 
       const { posTags, listMatches } = tagsForBlock(blockText);

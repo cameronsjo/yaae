@@ -140,6 +140,33 @@ function findBalancedParen(line: string, start: number): number {
       depth--;
       if (depth === 0) return i;
     } else if ((ch === 0x20 || ch === 0x09) && depth === 1) {
+      if (i === start) return -1;
+      let k = i;
+      while (k < line.length && (line.charCodeAt(k) === 0x20 || line.charCodeAt(k) === 0x09)) {
+        k++;
+      }
+      if (k < line.length && line.charCodeAt(k) === 0x29) return k;
+      if (k < line.length && (line.charCodeAt(k) === 0x22 || line.charCodeAt(k) === 0x27)) {
+        const quote = line.charCodeAt(k);
+        k++;
+        while (k < line.length) {
+          const qc = line.charCodeAt(k);
+          if (qc === 0x0a || qc === 0x0d) return -1;
+          if (qc === 0x5c) {
+            k += 2;
+            continue;
+          }
+          if (qc === quote) {
+            k++;
+            while (k < line.length && (line.charCodeAt(k) === 0x20 || line.charCodeAt(k) === 0x09)) {
+              k++;
+            }
+            return k < line.length && line.charCodeAt(k) === 0x29 ? k : -1;
+          }
+          k++;
+        }
+        return -1;
+      }
       return -1;
     }
   }

@@ -399,7 +399,14 @@ export function createHighlighterExtension(plugin: YaaePlugin) {
           for (const tag of cached.posTags) {
             if (tag.isContractedVerb && !settings.highlightContractions) continue;
             if (!tag.pos || !settings.categories[tag.pos]?.enabled) continue;
-            if (listCovered.has(tag.start)) continue;
+            let overlapsList = false;
+            for (let p = tag.start; p < tag.end; p++) {
+              if (listCovered.has(p)) {
+                overlapsList = true;
+                break;
+              }
+            }
+            if (overlapsList) continue;
             if (
               isExcluded(line.from + tag.start, excluded) ||
               isExcluded(line.from + tag.end - 1, excluded)

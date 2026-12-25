@@ -153,6 +153,24 @@ describe("ProseTagger", () => {
     expect(altTags.find((t) => t.text === "door")?.pos).toBe("noun");
   });
 
+  it("masks optional Markdown link and image titles without masking prose parens", () => {
+    const link = 'Click to [open](https://example.com "hidden guide") now.';
+    const linkTags = tagger.tagDetailed(link, { maskMarkdown: true });
+    expect(linkTags.find((t) => t.text === "open")?.pos).toBe("verb");
+    expect(linkTags.some((t) => t.text === "hidden")).toBe(false);
+    expect(linkTags.some((t) => t.text === "guide")).toBe(false);
+
+    const img = "See ![chart](diagram.png 'figure title') below.";
+    const imgTags = tagger.tagDetailed(img, { maskMarkdown: true });
+    expect(imgTags.some((t) => t.text === "diagram")).toBe(false);
+    expect(imgTags.some((t) => t.text === "figure")).toBe(false);
+    expect(imgTags.some((t) => t.text === "title")).toBe(false);
+
+    const nonLink = "Read [note](plain prose words) carefully.";
+    const nonLinkTags = tagger.tagDetailed(nonLink, { maskMarkdown: true });
+    expect(nonLinkTags.some((t) => t.text === "words")).toBe(true);
+  });
+
   it("matches WASM simd128 and pure-JS fallback output bit-for-bit", () => {
     const samples = [
       "The quick brown fox quietly jumps, and it is happy.",
@@ -352,6 +370,48 @@ describe("Reading View block-level context", () => {
       className: "yaae-list-stock",
       textContent: " into",
     });
+  });
+
+  it("does not join text across an intervening nested block", () => {
+    const outerLi = {} as HTMLElement;
+    const nestedLiObj = {} as HTMLElement;
+    const makeBlockText = (text: string, block: HTMLElement) => {
+      const replaced: FakeFrag[] = [];
+      const parent = { closest: (sel: string) => (sel.includes("li") ? block : null) };
+      const node: FakeNode = {
+        nodeType: 3,
+        textContent: text,
+        parentElement: parent,
+        parentNode: {
+          replaceChild: vi.fn((frag: FakeFrag) => {
+            replaced.push(frag);
+          }),
+        },
+      };
+      return { node, replaced };
+    };
+    const nestedLi: FakeNode = {
+      nodeType: 1,
+      tagName: "LI",
+      parentElement: { closest: () => outerLi },
+      matches: (sel: string) => sel.split(",").map((s) => s.trim()).includes("li"),
+    };
+    const n1 = makeBlockText("delve ", outerLi);
+    const n2 = makeBlockText("other", nestedLiObj);
+    const n3 = makeBlockText("into", outerLi);
+    runProcessor([n1.node, nestedLi, n2.node, n3.node], outerLi, {
+      customWordLists: [
+        {
+          name: "stock",
+          words: ["delve into"],
+          color: "#ff0000",
+          enabled: true,
+          caseSensitive: false,
+        },
+      ],
+    });
+    expect(n1.replaced.flatMap((f) => f.children).some((c) => c.className === "yaae-list-stock")).toBe(false);
+    expect(n3.replaced.flatMap((f) => f.children).some((c) => c.className === "yaae-list-stock")).toBe(false);
   });
 });
 
