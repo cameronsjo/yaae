@@ -137,6 +137,22 @@ describe("ProseTagger", () => {
     expect(tagger.tagDetailed("Click to [open](https://example.com) the [[Main Page|running fast]].", { maskMarkdown: true }).find((t) => t.text === "running")?.pos).toBe("verb");
   });
 
+  it("masks image resize dimension embeds while keeping descriptive alt text", () => {
+    const sized = "Check ![[diagram.png|300x200]] for details.";
+    const sizedTags = tagger.tagDetailed(sized, { maskMarkdown: true });
+    expect(sizedTags.some((t) => t.text === "300x200")).toBe(false);
+    expect(sizedTags.some((t) => t.text === "diagram")).toBe(false);
+    expect(sizedTags.find((t) => t.text === "details")?.pos).toBe("noun");
+
+    const widthOnly = "See ![[chart.png|400]] above.";
+    expect(tagger.tagDetailed(widthOnly, { maskMarkdown: true }).some((t) => t.text === "400")).toBe(false);
+
+    const alt = "Inspect ![[diagram.png|wooden door]] here.";
+    const altTags = tagger.tagDetailed(alt, { maskMarkdown: true });
+    expect(altTags.some((t) => t.text === "diagram")).toBe(false);
+    expect(altTags.find((t) => t.text === "door")?.pos).toBe("noun");
+  });
+
   it("matches WASM simd128 and pure-JS fallback output bit-for-bit", () => {
     const samples = [
       "The quick brown fox quietly jumps, and it is happy.",
@@ -163,53 +179,60 @@ describe("ProseTagger", () => {
 });
 
 describe("Reading View block-level context", () => {
-  it("keeps POS context across inline link text nodes in the same paragraph", () => {
-    const pEl = {} as HTMLElement;
-    const makeNode = (text: string) => {
-      const replaced: Array<{ children: Array<{ className?: string; textContent: string }> }> = [];
-      const parent = {
-        closest: (sel: string) => (sel.includes("p,") ? pEl : null),
-      };
-      return {
-        node: {
-          textContent: text,
-          parentElement: parent,
-          parentNode: {
-            replaceChild: vi.fn((frag: { children: Array<{ className?: string; textContent: string }> }) => {
-              replaced.push(frag);
-            }),
-          },
-          nextSibling: null,
-        },
-        replaced,
-      };
-    };
+  type FakeFrag = { children: Array<{ className?: string; textContent: string }> };
+  type FakeNode = {
+    nodeType: number;
+    tagName?: string;
+    textContent?: string;
+    parentElement: { closest: (sel: string) => unknown };
+    parentNode?: { replaceChild: ReturnType<typeof vi.fn> };
+    matches?: (sel: string) => boolean;
+    children?: FakeNode[];
+  };
 
-    const n1 = makeNode("Click to ");
-    const n2 = makeNode("open");
-    const n3 = makeNode(" the document.");
-    // Simulate sibling link wrapper for `n2` (same block ancestor, distinct parentNode)
-    const nodes = [n1.node, n2.node, n3.node];
+  function runProcessor(
+    stream: FakeNode[],
+    pEl: HTMLElement,
+    overrides: Partial<ProseHighlightSettings> = {},
+  ) {
+    let filter: { acceptNode: (node: FakeNode) => number } | null = null;
+    const flat: Array<{ node: FakeNode; skipSubtree?: boolean }> = stream.map((n) => ({ node: n }));
     let idx = -1;
     const walker = {
       currentNode: null as unknown,
       nextNode() {
-        idx++;
-        if (idx >= nodes.length) return null;
-        this.currentNode = nodes[idx];
-        return this.currentNode;
+        while (++idx < flat.length) {
+          const candidate = flat[idx].node;
+          const res = filter ? filter.acceptNode(candidate) : 1;
+          if (res === 1) {
+            this.currentNode = candidate;
+            return candidate;
+          }
+          if (res === 2 && candidate.children?.length) {
+            // Skip rejected element descendants
+            idx += candidate.children.length;
+          }
+        }
+        return null;
       },
     };
     (globalThis as Record<string, unknown>).document = {
-      createTreeWalker: () => walker,
+      createTreeWalker: (_root: unknown, _what: number, f: { acceptNode: (node: FakeNode) => number }) => {
+        filter = f;
+        return walker;
+      },
       createDocumentFragment: () => {
         const children: Array<{ className?: string; textContent: string }> = [];
-        return { children, appendChild: (c: { className?: string; textContent: string }) => children.push(c) };
+        return {
+          children,
+          appendChild: (c: { className?: string; textContent: string }) => children.push(c),
+        };
       },
       createElement: () => ({ className: "", textContent: "" }),
       createTextNode: (t: string) => ({ textContent: t }),
     };
     (globalThis as Record<string, unknown>).NodeFilter = {
+      SHOW_ELEMENT: 1,
       SHOW_TEXT: 4,
       FILTER_ACCEPT: 1,
       FILTER_REJECT: 2,
@@ -220,17 +243,114 @@ describe("Reading View block-level context", () => {
       ...DEFAULT_PROSE_HIGHLIGHT_SETTINGS,
       enabled: true,
       readingViewEnabled: true,
+      ...overrides,
     };
     const proc = createReadingViewPostProcessor({
       settings: { proseHighlight: settings },
     } as Parameters<typeof createReadingViewPostProcessor>[0]);
     proc(pEl, {} as Parameters<typeof proc>[1]);
+  }
 
-    // Because n1/n2/n3 were concatenated as "Click to open the document.", "open" is a verb.
+  function makeText(text: string, pEl: HTMLElement) {
+    const replaced: FakeFrag[] = [];
+    const parent = { closest: (sel: string) => (sel.includes("p,") ? pEl : null) };
+    const node: FakeNode = {
+      nodeType: 3,
+      textContent: text,
+      parentElement: parent,
+      parentNode: {
+        replaceChild: vi.fn((frag: FakeFrag) => {
+          replaced.push(frag);
+        }),
+      },
+    };
+    return { node, replaced };
+  }
+
+  function makeSkippedEl(tagName: string, pEl: HTMLElement, innerText?: string): FakeNode {
+    const parent = { closest: (sel: string) => (sel.includes("p,") ? pEl : null) };
+    const kids: FakeNode[] = innerText ? [makeText(innerText, pEl).node] : [];
+    return {
+      nodeType: 1,
+      tagName: tagName.toUpperCase(),
+      parentElement: parent,
+      closest: (sel: string) => (sel.includes("p,") ? pEl : null),
+      matches: (sel: string) => sel.split(",").map((s) => s.trim()).includes(tagName.toLowerCase()),
+      children: kids,
+    } as unknown as FakeNode;
+  }
+
+  it("keeps POS context across inline link text nodes in the same paragraph", () => {
+    const pEl = {} as HTMLElement;
+    const n1 = makeText("Click to ", pEl);
+    const n2 = makeText("open", pEl);
+    const n3 = makeText(" the document.", pEl);
+    runProcessor([n1.node, n2.node, n3.node], pEl);
+
     expect(n2.replaced).toHaveLength(1);
     expect(n2.replaced[0].children).toContainEqual({
       className: "yaae-pos-verb",
       textContent: "open",
+    });
+  });
+
+  it("keeps <a>dog</a>'s and <em>can</em>'t whole and separates Use<code>x</code>bar", () => {
+    const pEl = {} as HTMLElement;
+    const d1 = makeText("The ", pEl);
+    const d2 = makeText("dog", pEl);
+    const d3 = makeText("'s tail.", pEl);
+    runProcessor([d1.node, d2.node, d3.node], pEl);
+    // Possessive 's stays attached to "dog", never split into a bogus "s" noun.
+    expect(d3.replaced[0]?.children.some((c) => c.className === "yaae-pos-noun" && c.textContent === "s")).toBeFalsy();
+
+    const c1 = makeText("I ", pEl);
+    const c2 = makeText("can", pEl);
+    const c3 = makeText("'t go.", pEl);
+    runProcessor([c1.node, c2.node, c3.node], pEl);
+    expect(c2.replaced[0]?.children).toContainEqual({
+      className: "yaae-pos-verb",
+      textContent: "can",
+    });
+    expect(c3.replaced[0]?.children).toContainEqual({
+      className: "yaae-pos-verb",
+      textContent: "'t",
+    });
+
+    const u1 = makeText("Use", pEl);
+    const codeEl = makeSkippedEl("code", pEl, "x");
+    const u2 = makeText("bar", pEl);
+    runProcessor([u1.node, codeEl, codeEl.children![0], u2.node], pEl);
+    // Inserted space prevents "Use" and "bar" from fusing into "Usebar".
+    expect(u1.replaced[0]?.children).toContainEqual({
+      className: "yaae-pos-verb",
+      textContent: "Use",
+    });
+    expect(u2.replaced[0]?.children.some((c) => c.textContent === "bar")).toBe(true);
+  });
+
+  it("highlights custom phrases spanning multiple inline text nodes", () => {
+    const pEl = {} as HTMLElement;
+    const n1 = makeText("We ", pEl);
+    const n2 = makeText("delve", pEl);
+    const n3 = makeText(" into details.", pEl);
+    runProcessor([n1.node, n2.node, n3.node], pEl, {
+      customWordLists: [
+        {
+          name: "stock",
+          words: ["delve into"],
+          color: "#ff0000",
+          enabled: true,
+          caseSensitive: false,
+        },
+      ],
+    });
+    expect(n2.replaced[0]?.children).toContainEqual({
+      className: "yaae-list-stock",
+      textContent: "delve",
+    });
+    expect(n3.replaced[0]?.children).toContainEqual({
+      className: "yaae-list-stock",
+      textContent: " into",
     });
   });
 });

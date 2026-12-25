@@ -46,6 +46,12 @@ interface BlockNodeSlice {
   end: number;
 }
 
+interface BlockGroupState {
+  blockText: string;
+  slices: BlockNodeSlice[];
+  pendingSpace: boolean;
+}
+
 /**
  * Creates a MarkdownPostProcessor that highlights prose in Reading View.
  * Groups accepted Text nodes by their nearest block ancestor so inline
@@ -86,59 +92,73 @@ export function createReadingViewPostProcessor(plugin: YaaePlugin) {
       settings.highlightInsideHeadings ?? false,
     );
 
-    const textNodes: Text[] = [];
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
-      acceptNode(node: Text): number {
-        if (node.parentElement?.closest(skipSelectors)) {
-          return NodeFilter.FILTER_REJECT;
-        }
-        if (!node.textContent?.trim()) {
-          return NodeFilter.FILTER_SKIP;
-        }
-        return NodeFilter.FILTER_ACCEPT;
-      },
-    });
-
-    while (walker.nextNode()) {
-      textNodes.push(walker.currentNode as Text);
-    }
-
-    // Group text nodes by nearest block container so inline formatting keeps full context.
-    const groups = new Map<object, Text[]>();
-    for (const node of textNodes) {
+    const groups = new Map<object, BlockGroupState>();
+    const groupFor = (node: Node): BlockGroupState => {
+      const owner =
+        node.nodeType === 1 ? (node as Element) : node.parentElement;
       const block =
-        (node.parentElement?.closest(BLOCK_SELECTORS) as HTMLElement | null) ?? el;
+        (owner?.closest(BLOCK_SELECTORS) as HTMLElement | null) ?? el;
       let group = groups.get(block);
       if (!group) {
-        group = [];
+        group = { blockText: "", slices: [], pendingSpace: false };
         groups.set(block, group);
       }
-      group.push(node);
+      return group;
+    };
+
+    const walker = document.createTreeWalker(
+      el,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      {
+        acceptNode(node: Node): number {
+          if (node.nodeType === 1) {
+            const elem = node as Element;
+            if (elem.matches(skipSelectors) || elem.tagName === "BR") {
+              const group = groupFor(elem);
+              if (group.blockText.length > 0 && !/\s$/.test(group.blockText)) {
+                group.pendingSpace = true;
+              }
+              return NodeFilter.FILTER_REJECT;
+            }
+            return NodeFilter.FILTER_SKIP;
+          }
+          const textNode = node as Text;
+          if (textNode.parentElement?.closest(skipSelectors)) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      },
+    );
+
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      const text = node.textContent || "";
+      if (!text) continue;
+      const group = groupFor(node);
+      if (group.pendingSpace) {
+        if (
+          group.blockText.length > 0 &&
+          !/\s$/.test(group.blockText) &&
+          !/^\s/.test(text)
+        ) {
+          group.blockText += " ";
+        }
+        group.pendingSpace = false;
+      }
+      const start = group.blockText.length;
+      group.blockText += text;
+      if (text.trim()) {
+        group.slices.push({
+          node,
+          text,
+          start,
+          end: group.blockText.length,
+        });
+      }
     }
 
-    for (const nodes of groups.values()) {
-      let blockText = "";
-      const slices: BlockNodeSlice[] = [];
-      for (const node of nodes) {
-        const text = node.textContent || "";
-        if (
-          blockText.length > 0 &&
-          text.length > 0 &&
-          !/\s$/.test(blockText) &&
-          !/^\s/.test(text) &&
-          slices.length > 0
-        ) {
-          // Insert a single space when adjacent accepted text nodes were separated
-          // by a skipped element (such as <code>) so neighboring words don't fuse.
-          const prev = slices[slices.length - 1].node;
-          if (prev.nextSibling !== node && prev.parentNode !== node.parentNode) {
-            blockText += " ";
-          }
-        }
-        const start = blockText.length;
-        blockText += text;
-        slices.push({ node, text, start, end: blockText.length });
-      }
+    for (const { blockText, slices } of groups.values()) {
       if (!blockText.trim()) continue;
 
       const { posTags, listMatches } = tagsForBlock(blockText);
@@ -148,13 +168,12 @@ export function createReadingViewPostProcessor(plugin: YaaePlugin) {
       for (const slice of slices) {
         const nodeSpans: HighlightSpan[] = [];
         for (const span of allSpans) {
-          if (span.start >= slice.start && span.end <= slice.end) {
-            nodeSpans.push({
-              start: span.start - slice.start,
-              end: span.end - slice.start,
-              cssClass: span.cssClass,
-            });
-          }
+          if (span.end <= slice.start || span.start >= slice.end) continue;
+          nodeSpans.push({
+            start: Math.max(span.start, slice.start) - slice.start,
+            end: Math.min(span.end, slice.end) - slice.start,
+            cssClass: span.cssClass,
+          });
         }
         if (nodeSpans.length === 0) continue;
 

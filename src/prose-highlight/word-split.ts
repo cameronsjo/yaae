@@ -281,10 +281,16 @@ export function maskInlineMarkdown(line: string): {
           mark(i, fullEnd);
           excluded.push([i, fullEnd]);
         } else if (hasPipe) {
-          mark(i, pipe + 1);
-          excluded.push([i, pipe + 1]);
-          mark(innerEnd, fullEnd);
-          excluded.push([innerEnd, fullEnd]);
+          const alias = line.slice(pipe + 1, innerEnd).trim();
+          if (isEmbed && /^\d+(?:x\d+)?$/i.test(alias)) {
+            mark(i, fullEnd);
+            excluded.push([i, fullEnd]);
+          } else {
+            mark(i, pipe + 1);
+            excluded.push([i, pipe + 1]);
+            mark(innerEnd, fullEnd);
+            excluded.push([innerEnd, fullEnd]);
+          }
         } else {
           mark(i, innerStart);
           excluded.push([i, innerStart]);

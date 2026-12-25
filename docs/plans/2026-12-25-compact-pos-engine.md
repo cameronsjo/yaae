@@ -12,7 +12,7 @@ Replace `wink-nlp` in Live Preview and Reading View with `ProseTagger`, a synchr
 - `src/prose-highlight/pos-weights.ts`: embedded base64 `PP10` weights, `523`-byte WASM `simd128` kernel, `SYMBOLS_MAP`, and Buffer/`atob` base64 decoder.
 - `src/prose-highlight/word-split.ts`: equal-UTF-16-length inline Markdown masker, PDF ligature/soft-hyphen offset mapper, whole-word orthographic splitter, `-in'` normalizer, and code-like word filter.
 - `src/prose-highlight/prose-tagger.ts`: `ProseTagger` implementing `POSTagger` plus `tagDetailed()` returning weak-verb and contracted-verb metadata.
-- `src/prose-highlight/stock-phrases.ts`: shared 77-phrase preset for Custom Word Lists.
+- `src/prose-highlight/stock-phrases.ts`: shared 80-phrase preset for Custom Word Lists.
 - `src/prose-highlight/highlighter-plugin.ts`: switches to `ProseTagger`, masks inline Markdown, projects `highlightContractions` and `spotlightWeakVerbs` at decoration emit time.
 - `src/prose-highlight/reading-view.ts`: switches to `ProseTagger`, concatenates `Text` nodes per block with a shared `LineTagCache`, and keeps `buildSpans()` backward-compatible.
 - `src/prose-highlight/settings-tab.ts`, `src/types.ts`, `styles.css`: adds both opt-in toggles (default off), weak-verb CSS rule (suppressed in print/PDF), and `"+ Stock Phrases Preset"`.
