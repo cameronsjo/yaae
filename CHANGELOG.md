@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.6](https://github.com/cameronsjo/yaae/compare/0.1.5...0.1.6) (2026-12-25)
+
+
+### Features
+
+* **prose-highlight:** replace wink-nlp with compact 10-tag Tok2Vec engine ([00065b8](https://github.com/cameronsjo/yaae/commit/00065b88686bfc1ffbe46cfb87e161e5576b47c9))
+
+
+### Bug Fixes
+
+* **prose-highlight:** check full overlap, nested blocks, and link titles ([383a2c8](https://github.com/cameronsjo/yaae/commit/383a2c80aa83c94a248acaddfc2218642fd50ce1))
+* **reading-view:** preserve inline boundaries and cross-node phrase spans ([b4579db](https://github.com/cameronsjo/yaae/commit/b4579dbeae10dc45296d898a4b8bab54ed8e4d67))
+
 ## [0.1.5](https://github.com/cameronsjo/yaae/compare/0.1.4...0.1.5) (2026-12-24)
 
 

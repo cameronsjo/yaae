@@ -1,6 +1,6 @@
 {
   "name": "yaae",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Why Author Anywhere Else — an Obsidian plugin",
   "main": "main.js",
   "scripts": {
