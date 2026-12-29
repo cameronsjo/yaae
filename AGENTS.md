@@ -6,4 +6,4 @@ This project tracks work with GitHub issues.
 
 ## Session Completion
 
-When ending a work session, commit and push your changes, then hand off any remaining work as a GitHub issue. See `cadence:outro` if you're running under Cadence.
+When ending a work session, commit and push your changes, then hand off any remaining work as a GitHub issue. See `cadence:wrap-up` if you're running under Cadence.
